@@ -63,7 +63,7 @@ EXPORT_SYMBOL(bvecq_dump);
  * that at least some progress can be made.
  *
  * Return: The node pointer or NULL on allocation failure.  BVECQ_HIT_OOM is
- * set in *flags if an allocation failure occurs.
+ * set in *@flags if an allocation failure occurs.
  */
 struct bvecq *bvecq_alloc_one(size_t nr_slots, gfp_t gfp, unsigned int *flags)
 {
@@ -138,10 +138,10 @@ EXPORT_SYMBOL(bvecq_alloc_one);
  *
  * Allocate a chain of bvecq nodes providing at least the requested cumulative
  * number of slots.  Each node is a maximum of 4KiB in size.  If
- * %BVECQ_SHORT_OKAY is set in *%flags, then the chain may be shortened on OOM.
+ * %BVECQ_SHORT_OKAY is set in *@flags, then the chain may be shortened on OOM.
  *
  * Return: The first node pointer or NULL on allocation failure.  BVECQ_HIT_OOM
- * is set in *flags if an allocation failure occurs.
+ * is set in *@flags if an allocation failure occurs.
  */
 struct bvecq *bvecq_alloc_chain(size_t nr_slots, gfp_t gfp, unsigned int *flags)
 {
@@ -193,7 +193,7 @@ EXPORT_SYMBOL(bvecq_alloc_chain);
  * refcounts set to 1 and can be passed to MSG_SPLICE_PAGES.
  *
  * Return: The first node pointer or NULL on allocation failure.  BVECQ_HIT_OOM
- * is set in *flags if a bvecq chain allocation failure occurs (though if
+ * is set in *@flags if a bvecq chain allocation failure occurs (though if
  * %BVECQ_SHORT_OKAY is set, the func may return early but will have at least
  * one bvecq in the allocation).
  */
