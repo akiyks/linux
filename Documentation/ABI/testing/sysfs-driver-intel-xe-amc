@@ -11,7 +11,7 @@ Description:
 		The attribute is read-only and available to all users.
 
 		Read returns a single line containing one of the following
-		alert reasons:
+		alert reasons::
 
 			"none"
 				No AMC alert has been received
