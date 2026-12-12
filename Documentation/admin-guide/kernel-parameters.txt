@@ -5803,6 +5803,13 @@ Kernel parameters
 			Set maximum number of finished RCU callbacks to
 			process in one batch.
 
+	rcutree.boost_disable=	[KNL]
+			Disable RCU priority boosting at runtime, even in
+			kernels built with CONFIG_RCU_BOOST=y.  This is
+			for testing the boost tests, for example by the
+			rcutorture BUSTED-BOOST scenario, and should not
+			be used otherwise.
+
 	rcutree.csd_lock_suppress_rcu_stall=	[KNL]
 			Do only a one-line RCU CPU stall warning when
 			there is an ongoing too-long CSD-lock wait.
@@ -5873,6 +5880,19 @@ Kernel parameters
 			the default is zero (non-realtime operation).
 			When RCU_NOCB_CPU is set, also adjust the
 			priority of NOCB callback kthreads.
+
+	rcutree.max_normal_rcu_gp_interval= [KNL]
+			Time interval in seconds to sample maximum
+			grace-period duration over, defaulting to
+			one minute.  At the end of each interval,
+			rcu_normal_max_gp_interval_tp() is passed the
+			maximum duration for that time interval, and
+			the maximum is reset to zero.  Use bpftrace or
+			similar to monitor the per-interval maximum.
+
+	rcutree.max_normal_rcu_gp_printk= [KNL]
+			A non-zero value activates a printk within the
+			rcu_normal_max_gp_interval_tp() function.
 
 	rcutree.nocb_nobypass_lim_per_jiffy= [KNL]
 			On callback-offloaded (rcu_nocbs) CPUs,
@@ -6199,6 +6219,13 @@ Kernel parameters
 
 	rcutorture.gp_exp= [KNL]
 			Use expedited update-side primitives, if available.
+
+	rcutorture.gp_exp_burst= [KNL]
+			Maximum number of consecutive synchronous expedited
+			update operations per writer iteration. When the writer
+			selects this operation, it randomly chooses a count
+			from one to this maximum. Defaults to one. Values below
+			one are treated as one.
 
 	rcutorture.gp_normal= [KNL]
 			Use normal (non-expedited) asynchronous

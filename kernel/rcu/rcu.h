@@ -588,6 +588,7 @@ enum rcutorture_type {
 	RCU_TASKS_TRACING_FLAVOR,
 	RCU_TRIVIAL_FLAVOR,
 	SRCU_FLAVOR,
+	STOP_MACHINE_FLAVOR,
 	INVALID_RCU_FLAVOR
 };
 
@@ -711,7 +712,7 @@ static inline int rcu_stall_notifier_call_chain(unsigned long val, void *v) { re
 void synchronize_rcu_trivial_preempt(void);
 #endif // #ifdef CONFIG_TRIVIAL_PREEMPT_RCU
 
-#if defined(CONFIG_RCU_TORTURE_TEST) && defined(CONFIG_RCU_BOOST)
+#if IS_ENABLED(CONFIG_RCU_TORTURE_TEST) && defined(CONFIG_RCU_BOOST)
 bool rcu_is_task_rcu_boosted(void);
 #else // #if defined(CONFIG_RCU_TORTURE_TEST) && defined(CONFIG_RCU_BOOST)
 static inline bool rcu_is_task_rcu_boosted(void) { return false; }
