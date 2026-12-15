@@ -1109,6 +1109,7 @@ struct dwc3_glue_ops {
  * @pullups_connected: true when Run/Stop bit is set
  * @setup_packet_pending: true when there's a Setup Packet in FIFO. Workaround
  * @three_stage_setup: set if we perform a three phase setup
+ * @properties: Need proper description.
  * @dr_mode: requested mode of operation
  * @fladj: frame length adjustment
  * @ref_clk_per: reference clock period configuration
