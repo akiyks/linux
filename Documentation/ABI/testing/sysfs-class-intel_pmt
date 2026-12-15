@@ -54,9 +54,9 @@ Description:
 		the mapping for the telem file.
 
 What:		/sys/class/intel_pmt/crashlog<x>
-Date:		October 2020
-KernelVersion:	5.10
-Contact:	Alexander Duyck <alexander.h.duyck@linux.intel.com>
+Date:		December 2026
+KernelVersion:	7.6
+Contact:	David Box <david.e.box@linux.intel.com>
 Description:
 		The crashlog<x> directory contains files for configuring an
 		instance of a PMT crashlog device that can perform crash data
@@ -66,11 +66,6 @@ Description:
 		can be determined from an XML file of specified GUID for the
 		parent device.
 
-What:		/sys/class/intel_pmt/crashlog<x>
-Date:		December 2026
-KernelVersion:	7.6
-Contact:	David Box <david.e.box@linux.intel.com>
-Description:
 		The driver emits a KOBJ_CHANGE uevent for the crashlog<x>
 		device with the following environment variable:
 
