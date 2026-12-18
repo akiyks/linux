@@ -790,14 +790,15 @@ MODULE_PARM_DESC(send_sigterm,
 /**
  * DOC: halt_if_hws_hang (int)
  * Bitmask of places where the driver halts (spins in schedule()) when a
- * HWS/MES hang is detected, so CP/MES state is preserved for scandumps.
- * 0 = disabled (default), -1 = halt at every point.
- * 0x01 = queue remove failure (MES REMOVE_QUEUE, or HWS unmap/preemption)
- * 0x02 = MES SUSPEND failure, including a failed SUSPEND_ALL
- * 0x04 = queue reset (HWS: before resetting hung queues after a
- *        preemption/SDMA hang; MES: RESET/hang-detect API failure, or a
- *        failed KFD queue reset during MES hang recovery)
- * 0x08 = any other MES API failure
+ * HWS/MES hang is detected, so CP/MES state is preserved for scandumps. ::
+ *
+ *  0 = disabled (default), -1 = halt at every point.
+ *  0x01 = queue remove failure (MES REMOVE_QUEUE, or HWS unmap/preemption)
+ *  0x02 = MES SUSPEND failure, including a failed SUSPEND_ALL
+ *  0x04 = queue reset (HWS: before resetting hung queues after a
+ *         preemption/SDMA hang; MES: RESET/hang-detect API failure, or a
+ *         failed KFD queue reset during MES hang recovery)
+ *  0x08 = any other MES API failure
  */
 int halt_if_hws_hang;
 module_param_unsafe(halt_if_hws_hang, int, 0644);
