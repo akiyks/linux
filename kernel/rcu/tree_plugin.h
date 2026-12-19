@@ -112,7 +112,6 @@ static void __init rcu_bootup_announce_oddness(void)
 #ifdef CONFIG_PREEMPT_RCU
 
 static void rcu_report_exp_rnp(struct rcu_node *rnp, bool wake);
-static void rcu_read_unlock_special(struct task_struct *t);
 
 /*
  * Tell them what RCU they are running.
@@ -381,67 +380,17 @@ static int rcu_preempt_blocked_readers_cgp(struct rcu_node *rnp)
 	return READ_ONCE(rnp->gp_tasks) != NULL;
 }
 
-/* limit value for ->rcu_read_lock_nesting. */
-#define RCU_NEST_PMAX (INT_MAX / 2)
-
-static void rcu_preempt_read_enter(void)
-{
-	WRITE_ONCE(current->rcu_read_lock_nesting, READ_ONCE(current->rcu_read_lock_nesting) + 1);
-}
-
-static int rcu_preempt_read_exit(void)
-{
-	int ret = READ_ONCE(current->rcu_read_lock_nesting) - 1;
-
-	WRITE_ONCE(current->rcu_read_lock_nesting, ret);
-	return ret;
-}
-
 static void rcu_preempt_depth_set(int val)
 {
 	WRITE_ONCE(current->rcu_read_lock_nesting, val);
 }
 
-/*
- * Preemptible RCU implementation for rcu_read_lock().
- * Just increment ->rcu_read_lock_nesting, shared state will be updated
- * if we block.
- */
-void __rcu_read_lock(void)
+void __rcu_read_lock_strict(void)
 {
-	rcu_preempt_read_enter();
-	if (IS_ENABLED(CONFIG_PROVE_LOCKING))
-		WARN_ON_ONCE(rcu_preempt_depth() > RCU_NEST_PMAX);
-	if (IS_ENABLED(CONFIG_RCU_STRICT_GRACE_PERIOD) && rcu_state.gp_kthread)
+	if (rcu_state.gp_kthread)
 		WRITE_ONCE(current->rcu_read_unlock_special.b.need_qs, true);
-	barrier();  /* critical section after entry code. */
 }
-EXPORT_SYMBOL_GPL(__rcu_read_lock);
-
-/*
- * Preemptible RCU implementation for rcu_read_unlock().
- * Decrement ->rcu_read_lock_nesting.  If the result is zero (outermost
- * rcu_read_unlock()) and ->rcu_read_unlock_special is non-zero, then
- * invoke rcu_read_unlock_special() to clean up after a context switch
- * in an RCU read-side critical section and other special cases.
- */
-void __rcu_read_unlock(void)
-{
-	struct task_struct *t = current;
-
-	barrier();  // critical section before exit code.
-	if (rcu_preempt_read_exit() == 0) {
-		barrier();  // critical-section exit before .s check.
-		if (unlikely(READ_ONCE(t->rcu_read_unlock_special.s)))
-			rcu_read_unlock_special(t);
-	}
-	if (IS_ENABLED(CONFIG_PROVE_LOCKING)) {
-		int rrln = rcu_preempt_depth();
-
-		WARN_ON_ONCE(rrln < 0 || rrln > RCU_NEST_PMAX);
-	}
-}
-EXPORT_SYMBOL_GPL(__rcu_read_unlock);
+EXPORT_SYMBOL_GPL(__rcu_read_lock_strict);
 
 /*
  * Advance a ->blkd_tasks-list pointer to the next entry, instead
@@ -746,7 +695,7 @@ static notrace bool rcu_unlock_needs_exp_handling(struct task_struct *t,
  * notify RCU core processing or task having blocked during the RCU
  * read-side critical section.
  */
-static notrace void rcu_read_unlock_special(struct task_struct *t)
+notrace void rcu_read_unlock_special(struct task_struct *t)
 {
 	unsigned long flags;
 	bool irqs_were_disabled;
@@ -795,6 +744,7 @@ static notrace void rcu_read_unlock_special(struct task_struct *t)
 	}
 	rcu_preempt_deferred_qs_irqrestore(t, flags);
 }
+EXPORT_SYMBOL_GPL(rcu_read_unlock_special);
 
 /*
  * Check that the list of blocked tasks for the newly completed grace
@@ -1222,9 +1172,22 @@ static int rcu_boost(struct rcu_node *rnp)
 	 * rnp->lock also resolves races between our priority boosting
 	 * and task t's exiting its outermost RCU read-side critical
 	 * section.
+	 *
+	 * But rnp->lock does not cover the release of ->boost_mtx itself:
+	 * the task boosted in the previous cycle drops it with
+	 * rt_mutex_futex_unlock() *after* it has dropped rnp->lock, so that
+	 * release can still be in flight here.  Never re-initialize
+	 * ->boost_mtx, as that would rewrite ->wait_lock while the other CPU
+	 * might still hold it.  ->boost_mtx was initialized once by
+	 * rcu_spawn_one_boost_kthread(), so only transfer the ownership.
+	 *
+	 * The waiters tree must be empty here: rcu_boost() is only ever
+	 * called by this rcu_node's single boost kthread, which completes
+	 * its rt_mutex_lock()/rt_mutex_unlock() pair before returning.
 	 */
 	t = container_of(tb, struct task_struct, rcu_node_entry);
-	rt_mutex_init_proxy_locked(&rnp->boost_mtx.rtmutex, t);
+	WARN_ON_ONCE(!RB_EMPTY_ROOT(&rnp->boost_mtx.rtmutex.waiters.rb_root));
+	rt_mutex_boost_set_owner(&rnp->boost_mtx.rtmutex, t);
 	raw_spin_unlock_irqrestore_rcu_node(rnp, flags);
 	/* Lock only for side effect: boosts task t's priority. */
 	rt_mutex_lock(&rnp->boost_mtx);
@@ -1270,6 +1233,9 @@ static int rcu_boost_kthread(void *arg)
 	return 0;
 }
 
+static bool boost_disable;
+module_param(boost_disable, bool, 0444);
+
 /*
  * Check to see if it is time to start boosting RCU readers that are
  * blocking the current grace period, and, if so, tell the per-rcu_node
@@ -1284,7 +1250,7 @@ static void rcu_initiate_boost(struct rcu_node *rnp, unsigned long flags)
 	__releases(rnp->lock)
 {
 	raw_lockdep_assert_held_rcu_node(rnp);
-	if (!rnp->boost_kthread_task ||
+	if (boost_disable || !rnp->boost_kthread_task ||
 	    (!rcu_preempt_blocked_readers_cgp(rnp) && !rnp->exp_tasks)) {
 		raw_spin_unlock_irqrestore_rcu_node(rnp, flags);
 		return;
@@ -1338,6 +1304,20 @@ static void rcu_spawn_one_boost_kthread(struct rcu_node *rnp)
 	if (WARN_ON_ONCE(IS_ERR(t)))
 		return;
 
+	/*
+	 * Initialize ->boost_mtx exactly once, here, before it is made
+	 * reachable through ->boost_kthread_task and therefore before the
+	 * first rcu_boost() can run.  Passing a NULL proxy owner leaves the
+	 * mutex unlocked and unowned, and applies the same lockdep class to
+	 * ->wait_lock that rt_mutex_init_proxy_locked() used to re-apply on
+	 * every boost cycle.
+	 *
+	 * rcu_boost() only transfers the ownership of ->boost_mtx from now
+	 * on, so that ->wait_lock is never rewritten while the task boosted
+	 * in the previous cycle may still be inside rt_mutex_futex_unlock().
+	 */
+	rt_mutex_init_proxy_locked(&rnp->boost_mtx.rtmutex, NULL);
+
 	raw_spin_lock_irqsave_rcu_node(rnp, flags);
 	rnp->boost_kthread_task = t;
 	raw_spin_unlock_irqrestore_rcu_node(rnp, flags);
@@ -1348,7 +1328,7 @@ static void rcu_spawn_one_boost_kthread(struct rcu_node *rnp)
 	wake_up_process(t); /* get to TASK_INTERRUPTIBLE quickly. */
 }
 
-#ifdef CONFIG_RCU_TORTURE_TEST
+#if IS_ENABLED(CONFIG_RCU_TORTURE_TEST)
 
 /*
  * Is the current task RCU priority boosted?  This is used by
