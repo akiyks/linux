@@ -79,6 +79,7 @@ MODULE_AUTHOR("Paul E. McKenney <paulmck@linux.ibm.com>");
  * test-end checks, and the pair of calls through pointers.
  */
 
+torture_param(int, fake_async, -1, "# of ->async() chains in the background, -1 for nr_cpu_ids");
 torture_param(bool, gp_async, false, "Use asynchronous GP wait primitives");
 torture_param(int, gp_async_max, 1000, "Max # outstanding waits per writer");
 torture_param(bool, gp_exp, false, "Use expedited GP wait primitives");
@@ -128,6 +129,7 @@ static int nrealwriters;
 static int nrealexp;
 static struct task_struct **reader_tasks;
 static struct task_struct **exp_tasks;
+static struct rcu_head *fake_async_rh;
 
 static struct writer_state *writer_states;
 static atomic_t n_rcu_scale_reader_started;
@@ -160,6 +162,7 @@ struct rcu_scale_ops {
 	void (*exp_sync)(void);
 	struct task_struct *(*rso_gp_kthread)(void);
 	void (*stats)(void);
+	bool default_async_chain;
 	const char *name;
 };
 
@@ -460,6 +463,33 @@ static struct rcu_scale_ops tasks_tracing_ops = {
 
 #endif // #else // #ifdef CONFIG_TASKS_TRACE_RCU
 
+/*
+ * Definitions for rcu_barrier() scalability testing.
+ */
+
+static int rcu_barrier_scale_read_lock(void)
+{
+	return 0;
+}
+
+static void rcu_barrier_scale_read_unlock(int idx)
+{
+}
+
+static struct rcu_scale_ops rcu_barrier_ops = {
+	.ptype			= RCU_TASKS_FLAVOR,
+	.init			= rcu_sync_scale_init,
+	.readlock		= rcu_barrier_scale_read_lock,
+	.readunlock		= rcu_barrier_scale_read_unlock,
+	.get_gp_seq		= rcu_get_barrier_seq,
+	.gp_diff		= rcu_seq_diff,
+	.async			= call_rcu,
+	.gp_barrier		= rcu_barrier,
+	.sync			= rcu_barrier,
+	.default_async_chain	= true,
+	.name			= "rcu-barrier"
+};
+
 static unsigned long rcuscale_seq_diff(unsigned long new, unsigned long old)
 {
 	if (!cur_ops->gp_diff)
@@ -627,11 +657,13 @@ rcu_scale_writer(void *arg)
 	t = ktime_get_mono_fast_ns();
 	if (atomic_inc_return(&n_rcu_scale_writer_started) >= nrealwriters) {
 		t_rcu_scale_writer_started = t;
+		b_rcu_gp_test_started = 0;
 		if (gp_exp) {
-			b_rcu_gp_test_started =
-				cur_ops->exp_completed() / 2;
+			if (cur_ops->exp_completed)
+				b_rcu_gp_test_started = cur_ops->exp_completed() / 2;
 		} else {
-			b_rcu_gp_test_started = cur_ops->get_gp_seq();
+			if (cur_ops->get_gp_seq)
+				b_rcu_gp_test_started = cur_ops->get_gp_seq();
 		}
 	}
 
@@ -684,12 +716,14 @@ rcu_scale_writer(void *arg)
 				rcu_ftrace_dump(DUMP_ALL);
 				SCALEOUT_STRING("Test complete");
 				t_rcu_scale_writer_finished = t;
+				b_rcu_gp_test_finished = 0;
 				if (gp_exp) {
-					b_rcu_gp_test_finished =
-						cur_ops->exp_completed() / 2;
+					if (cur_ops->exp_completed)
+						b_rcu_gp_test_finished =
+							cur_ops->exp_completed() / 2;
 				} else {
-					b_rcu_gp_test_finished =
-						cur_ops->get_gp_seq();
+					if (cur_ops->get_gp_seq)
+						b_rcu_gp_test_finished = cur_ops->get_gp_seq();
 				}
 				if (shutdown_secs) {
 					wsp->wst_task = NULL;
@@ -735,12 +769,22 @@ rcu_scale_writer(void *arg)
 	return 0;
 }
 
+// Implement a callback chain.
+static void async_chain_cb(struct rcu_head *p)
+{
+	if (torture_must_stop_irq()) {
+		// Test is ending, so leave.
+		return;
+	}
+	cur_ops->async(p, async_chain_cb);
+}
+
 static void
 rcu_scale_print_module_parms(struct rcu_scale_ops *cur_ops, const char *tag)
 {
 	pr_alert("%s" SCALE_FLAG
-		 "--- %s: gp_async=%d gp_async_max=%d gp_exp=%d holdoff=%d minruntime=%d nreaders=%d nwriters=%d nexp=%d exp_interval=%d writer_holdoff=%d writer_holdoff_jiffies=%d verbose=%d shutdown_secs=%d\n",
-		 scale_type, tag, gp_async, gp_async_max, gp_exp, holdoff,
+		 "--- %s: fake_async=%d gp_async=%d gp_async_max=%d gp_exp=%d holdoff=%d minruntime=%d nreaders=%d nwriters=%d nexp=%d exp_interval=%d writer_holdoff=%d writer_holdoff_jiffies=%d verbose=%d shutdown_secs=%d\n",
+		 scale_type, tag, fake_async, gp_async, gp_async_max, gp_exp, holdoff,
 		 minruntime, nrealreaders, nrealwriters, nrealexp, exp_interval,
 		 writer_holdoff, writer_holdoff_jiffies, verbose, shutdown_secs);
 }
@@ -801,6 +845,7 @@ static int
 kfree_scale_thread(void *arg)
 {
 	int i, loop = 0;
+	int firsterr = 0;
 	long me = (long)arg;
 	struct kfree_obj *alloc_ptr;
 	u64 start_time, end_time;
@@ -831,8 +876,11 @@ kfree_scale_thread(void *arg)
 
 		for (i = 0; i < kfree_alloc_num; i++) {
 			alloc_ptr = kzalloc_objs(struct kfree_obj, kfree_mult);
-			if (!alloc_ptr)
-				return -ENOMEM;
+			if (!alloc_ptr) {
+				SCALEOUT_ERRSTRING("out of memory");
+				firsterr = -ENOMEM;
+				goto out;
+			}
 
 			if (kfree_by_call_rcu) {
 				call_rcu(&(alloc_ptr->rh), kfree_call_rcu);
@@ -874,8 +922,9 @@ kfree_scale_thread(void *arg)
 		}
 	}
 
+out:
 	torture_kthread_stopping("kfree_scale_thread");
-	return 0;
+	return firsterr;
 }
 
 static void
@@ -901,6 +950,8 @@ kfree_scale_cleanup(void)
 		kfree_reader_tasks = NULL;
 	}
 
+	if (kfree_by_call_rcu)
+		rcu_barrier();
 	torture_cleanup_end();
 }
 
@@ -950,12 +1001,14 @@ kfree_scale_init(void)
 
 		if (WARN_ON_ONCE(jiffies_at_lazy_cb - jif_start < 2 * HZ)) {
 			pr_alert("ERROR: call_rcu() CBs are not being lazy as expected!\n");
+			kfree_by_call_rcu = 0;
 			firsterr = -1;
 			goto unwind;
 		}
 
 		if (WARN_ON_ONCE(jiffies_at_lazy_cb - jif_start > 3 * HZ)) {
 			pr_alert("ERROR: call_rcu() CBs are being too lazy!\n");
+			kfree_by_call_rcu = 0;
 			firsterr = -1;
 			goto unwind;
 		}
@@ -1124,6 +1177,14 @@ rcu_scale_cleanup(void)
 		writer_states = NULL;
 	}
 
+	// Clean up ->async() chains, if any.
+	if (fake_async_rh) {
+		synchronize_rcu(); // Wait for slow async_chain_cb() callbacks.
+		cur_ops->gp_barrier();
+		kfree(fake_async_rh);
+		fake_async_rh = NULL;
+	}
+
 	/* Do torture-type-specific cleanup operations.  */
 	if (cur_ops->cleanup != NULL)
 		cur_ops->cleanup();
@@ -1140,6 +1201,7 @@ rcu_scale_init(void)
 	static struct rcu_scale_ops *scale_ops[] = {
 		&rcu_ops, &srcu_ops, &srcua_ops, &srcud_ops,
 		TASKS_OPS TASKS_RUDE_OPS TASKS_TRACING_OPS
+		&rcu_barrier_ops,
 	};
 
 	if (!torture_init_begin(scale_type, verbose))
@@ -1173,6 +1235,12 @@ rcu_scale_init(void)
 	if (kfree_rcu_test)
 		return kfree_scale_init();
 
+	if (fake_async < 0) {
+		if (cur_ops->default_async_chain)
+			fake_async = nr_cpu_ids;
+		else
+			fake_async = 0;
+	}
 	nrealwriters = compute_real(nwriters);
 	nrealreaders = compute_real(nreaders);
 	atomic_set(&n_rcu_scale_reader_started, 0);
@@ -1260,6 +1328,19 @@ rcu_scale_init(void)
 		if (torture_init_error(firsterr))
 			goto unwind;
 	}
+
+	// Create the specified number of fake ->async() chains.
+	if (fake_async > 0 && !WARN_ON_ONCE(!cur_ops->async || !cur_ops->gp_barrier)) {
+		fake_async_rh = kzalloc_objs(*fake_async_rh, fake_async);
+		if (!fake_async_rh) {
+			SCALEOUT_ERRSTRING("out of memory");
+			firsterr = -ENOMEM;
+			goto unwind;
+		}
+		for (i = 0; i < fake_async; i++)
+			cur_ops->async(&fake_async_rh[i], async_chain_cb);
+	}
+
 	torture_init_end();
 	return 0;
 
