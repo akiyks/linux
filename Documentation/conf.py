@@ -492,7 +492,7 @@ latex_elements = {
     #
     "maxlistdepth": "10",
     # For CJK One-half spacing, need to be in front of hyperref
-    "extrapackages": r"\usepackage{setspace}",
+    "extrapackages": r"\usepackage{setspace}\usepackage[hyphens]{url}",
     "fontpkg": dedent(r"""
         \usepackage{fontspec}
         \setmainfont{DejaVu Serif}
