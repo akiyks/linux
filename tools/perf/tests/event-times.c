@@ -321,6 +321,7 @@ static int open_core_pmu_event_opts(const struct perf_pmu *pmu, pid_t pid,
 				    int cpu, int group_fd, bool disabled,
 				    bool pinned, bool exclusive)
 {
+	struct perf_pmus *pmus = host_pmus();
 	struct {
 		__u32 type;
 		__u64 config;
@@ -503,6 +504,7 @@ out:
 static int test__event_times_hybrid(struct test_suite *test __maybe_unused,
 				    int subtest __maybe_unused)
 {
+	struct perf_pmus *pmus = host_pmus();
 	struct hybrid_pmu_entry {
 		const struct perf_pmu *pmu;
 		int cpu;
@@ -631,6 +633,7 @@ static int pick_pmu_and_other_cpu(const struct perf_pmu *pmu,
 				  const struct affinity *aff,
 				  int *cpu0, int *cpu1, int *ev_cpu)
 {
+	struct perf_pmus *pmus = host_pmus();
 	unsigned long c;
 
 	*cpu0 = first_allowed_pmu_cpu(aff, pmu);

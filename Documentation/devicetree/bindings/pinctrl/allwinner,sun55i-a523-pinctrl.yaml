@@ -135,6 +135,8 @@ allOf:
         interrupts:
           minItems: 11
           maxItems: 11
+        input-debounce:
+          minItems: 2
 
   - if:
       properties:

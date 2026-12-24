@@ -1228,6 +1228,7 @@ static inline void btrfs_force_shutdown(struct btrfs_fs_info *fs_info)
 	WRITE_ONCE(fs_info->fs_error, -EIO);
 	clear_and_wake_up_bit(BTRFS_FS_NEED_ZONE_FINISH, &fs_info->flags);
 	set_bit(BTRFS_FS_STATE_RO, &fs_info->fs_state);
+	clear_and_wake_up_bit(BTRFS_FS_NEED_ZONE_FINISH, &fs_info->flags);
 	if (!test_and_set_bit(BTRFS_FS_STATE_EMERGENCY_SHUTDOWN, &fs_info->fs_state)) {
 		btrfs_crit(fs_info, "emergency shutdown");
 		fserror_report_shutdown(fs_info->sb, GFP_KERNEL);
